@@ -132,24 +132,24 @@ export async function detectFace(imgOrCanvas, quality = "fast") {
 }
 
 /**
- * Crop to a square framed per passport-photo proportions: head (hairline-to-
- * chin) fills `headHeightIn` of the photo, eyes sit `eyeLineIn` up from the
- * bottom edge. Direct port of auto_crop_to_face()'s clamp-and-warn logic.
+ * Crop framed per passport-photo proportions for `spec` (see formats.js):
+ * head (hairline-to-chin) fills spec.headIn of the photo height, eyes sit
+ * spec.eyeLineIn up from the bottom edge. Clamp-and-warn logic ported from
+ * auto_crop_to_face().
  *
- * Returns { box: {x,y,side}, warning: string|null, face }.
+ * Returns { box: {x,y,w,h}, warning: string|null }.
  */
-export function cropToFace(face, imgW, imgH, photoIn = 2.0, headHeightIn = 1.2, eyeLineIn = 1.2) {
+export function cropToFace(face, imgW, imgH, spec) {
+  const aspect = spec.wIn / spec.hIn;
   const headHeightPx = face.chinY - face.hairlineY;
-  const targetHeadFrac = headHeightIn / photoIn;
-  let cropSide = headHeightPx / targetHeadFrac;
+  let cropH = headHeightPx / (spec.headIn / spec.hIn);
 
   let warning = null;
-  const maxSide = Math.min(imgW, imgH);
-  if (cropSide > maxSide) {
-    cropSide = maxSide;
-    const actualHeadFrac = headHeightPx / cropSide;
-    const specMaxFrac = 1.375 / photoIn;
-    if (actualHeadFrac > specMaxFrac) {
+  const maxH = Math.min(imgH, imgW / aspect);
+  if (cropH > maxH) {
+    cropH = maxH;
+    const actualHeadFrac = headHeightPx / cropH;
+    if (actualHeadFrac > spec.headMax / spec.hIn) {
       warning =
         "Not enough surrounding image to frame the head at the target size with headroom/shoulder " +
         `margin — the source photo is already tightly cropped on the face (${imgW}x${imgH}px). ` +
@@ -157,32 +157,53 @@ export function cropToFace(face, imgW, imgH, photoIn = 2.0, headHeightIn = 1.2, 
         "farther back for a better result.";
     }
   }
+  const cropW = cropH * aspect;
 
-  const targetEyeFracFromTop = 1 - eyeLineIn / photoIn;
-  let cropTop = face.eyeY - targetEyeFracFromTop * cropSide;
-  let cropLeft = face.cx - cropSide / 2;
+  const targetEyeFracFromTop = 1 - spec.eyeLineIn / spec.hIn;
+  let cropTop = face.eyeY - targetEyeFracFromTop * cropH;
+  let cropLeft = face.cx - cropW / 2;
 
-  cropLeft = Math.max(0, Math.min(cropLeft, imgW - cropSide));
-  cropTop = Math.max(0, Math.min(cropTop, imgH - cropSide));
+  cropLeft = Math.max(0, Math.min(cropLeft, imgW - cropW));
+  cropTop = Math.max(0, Math.min(cropTop, imgH - cropH));
 
   return {
-    box: { x: Math.round(cropLeft), y: Math.round(cropTop), side: Math.round(cropSide) },
+    box: { x: Math.round(cropLeft), y: Math.round(cropTop), w: Math.round(cropW), h: Math.round(cropH) },
     warning,
   };
 }
 
-/** Draw imgOrCanvas cropped to `box` onto a new canvas sized `outSize`x`outSize`. */
-export function drawCrop(imgOrCanvas, box, outSize) {
+/** Draw imgOrCanvas cropped to `box` onto a new canvas `outH` px tall (width follows the box aspect). */
+export function drawCrop(imgOrCanvas, box, outH) {
   const out = document.createElement("canvas");
-  out.width = outSize;
-  out.height = outSize;
+  out.height = outH;
+  out.width = Math.round((outH * box.w) / box.h);
   const ctx = out.getContext("2d");
-  ctx.drawImage(imgOrCanvas, box.x, box.y, box.side, box.side, 0, 0, outSize, outSize);
+  ctx.drawImage(imgOrCanvas, box.x, box.y, box.w, box.h, 0, 0, out.width, out.height);
   return out;
 }
 
-/** Plain center-crop to square, no face detection — fallback path. */
-export function centerCropBox(imgW, imgH) {
-  const side = Math.min(imgW, imgH);
-  return { x: Math.round((imgW - side) / 2), y: Math.round((imgH - side) / 2), side: Math.round(side) };
+/** Plain center-crop at `aspect` (w/h), no face detection — fallback path. */
+export function centerCropBox(imgW, imgH, aspect = 1) {
+  const h = Math.min(imgH, imgW / aspect);
+  const w = h * aspect;
+  return { x: Math.round((imgW - w) / 2), y: Math.round((imgH - h) / 2), w: Math.round(w), h: Math.round(h) };
+}
+
+/**
+ * Derive the box for another aspect from the user-adjusted primary box, by
+ * applying the same shift/zoom the user made relative to the auto boxes.
+ */
+export function deriveBox(primary, autoPrimary, autoOther, imgW, imgH) {
+  const k = primary.h / autoPrimary.h;
+  const aspect = autoOther.w / autoOther.h;
+  let h = Math.min(autoOther.h * k, imgH, imgW / aspect);
+  let w = h * aspect;
+  const cx = autoOther.x + autoOther.w / 2 + (primary.x + primary.w / 2 - (autoPrimary.x + autoPrimary.w / 2));
+  const cy = autoOther.y + autoOther.h / 2 + (primary.y + primary.h / 2 - (autoPrimary.y + autoPrimary.h / 2));
+  return {
+    x: Math.round(Math.max(0, Math.min(cx - w / 2, imgW - w))),
+    y: Math.round(Math.max(0, Math.min(cy - h / 2, imgH - h))),
+    w: Math.round(w),
+    h: Math.round(h),
+  };
 }

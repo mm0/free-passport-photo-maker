@@ -1,19 +1,20 @@
 // Port of check_compliance() as an in-UI advisory panel — informational
 // only, never a blocker, matching the CLI's --check behavior.
 
-export function checkCompliance(face, photoCanvas, dpi, photoIn = 2.0) {
+export function checkCompliance(face, photoCanvas, dpi, spec) {
   const w = photoCanvas.width;
   const h = photoCanvas.height;
   const lines = [];
 
-  const minPx = Math.round(photoIn * dpi);
-  if (w < minPx || h < minPx) {
+  const minW = Math.round(spec.wIn * dpi);
+  const minH = Math.round(spec.hIn * dpi);
+  if (w < minW || h < minH) {
     lines.push({
       ok: false,
-      text: `Below recommended ${photoIn}" @ ${dpi} DPI (${minPx}x${minPx}px). Result may print soft.`,
+      text: `Below recommended ${spec.label} @ ${dpi} DPI (${minW}x${minH}px). Result may print soft.`,
     });
   } else {
-    lines.push({ ok: true, text: `Meets ${photoIn}" @ ${dpi} DPI (${minPx}x${minPx}px).` });
+    lines.push({ ok: true, text: `Meets ${spec.label} @ ${dpi} DPI (${minW}x${minH}px).` });
   }
 
   if (!face) {
@@ -22,10 +23,10 @@ export function checkCompliance(face, photoCanvas, dpi, photoIn = 2.0) {
   }
 
   const headHeightPx = face.chinY - face.hairlineY;
-  const headHeightInEst = headHeightPx / (h / photoIn);
+  const headHeightInEst = headHeightPx / (h / spec.hIn);
   lines.push({
-    ok: headHeightInEst >= 1.0 && headHeightInEst <= 1.375,
-    text: `Estimated head height: ${headHeightInEst.toFixed(2)}" (spec: 1.0"-1.375").`,
+    ok: headHeightInEst >= spec.headMin && headHeightInEst <= spec.headMax,
+    text: `Estimated head height: ${headHeightInEst.toFixed(2)}" (spec: ${spec.specText}).`,
   });
 
   const faceCxFrac = face.cx / w;

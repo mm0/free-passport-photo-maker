@@ -1,9 +1,10 @@
 import { state, setState } from "./state.js";
 import { wireUpload } from "./upload.js";
 import { startCamera, stopCamera, toggleFacingMode, captureFrame, isCameraSupported } from "./camera.js";
-import { detectFace, cropToFace, drawCrop, centerCropBox, isFaceModelReady, loadFaceModel } from "./faceCrop.js";
+import { detectFace, cropToFace, drawCrop, centerCropBox, deriveBox, isFaceModelReady, loadFaceModel } from "./faceCrop.js";
 import { whitenBackground, isSegmenterReady, loadSegmenter } from "./bgRemoval.js";
-import { buildSheet } from "./sheetLayout.js";
+import { SPECS, FORMAT_PRESETS } from "./formats.js";
+import { buildSheet, buildCombinedSheet } from "./sheetLayout.js";
 import { checkCompliance } from "./compliance.js";
 import { downloadSheet } from "./exportPrint.js";
 import { renderDonateQr, getAddress } from "./donate.js";
@@ -32,6 +33,26 @@ function goTo(step) {
 }
 
 // ---- Settings bar --------------------------------------------------------
+
+function primarySpec() {
+  return SPECS[FORMAT_PRESETS[state.format].specs[0]];
+}
+
+$("format-toggle").addEventListener("click", (e) => {
+  const btn = e.target.closest(".segmented-btn");
+  if (!btn) return;
+  document.querySelectorAll("#format-toggle .segmented-btn").forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+  const format = btn.dataset.format;
+  const preset = FORMAT_PRESETS[format];
+  const spec = SPECS[preset.specs[0]];
+  setState({
+    format,
+    sheet: { ...state.sheet, sheetWIn: preset.sheetWIn, sheetHIn: preset.sheetHIn, photoWIn: spec.wIn, photoHIn: spec.hIn },
+  });
+  // Re-run the crop step if a photo is already loaded (the crop aspect changed).
+  if (state.sourceImage && state.step !== "source" && state.step !== "capture") goTo("crop");
+});
 
 $("quality-toggle").addEventListener("click", (e) => {
   const btn = e.target.closest(".segmented-btn");
@@ -166,16 +187,20 @@ async function enterCropStep() {
   $("crop-loading").hidden = true;
   setState({ lastFaceBox: face });
 
-  let box, warning;
+  const spec = primarySpec();
+  const altSpec = state.format === "both" ? SPECS.schengen : null;
+  let box, warning, altAuto = null;
   if (face) {
-    ({ box, warning } = cropToFace(face, imgW, imgH));
+    ({ box, warning } = cropToFace(face, imgW, imgH, spec));
+    if (altSpec) altAuto = cropToFace(face, imgW, imgH, altSpec).box;
     if (usedFallback) {
       warning = warning
         ? `Switched detection quality to find a face. ${warning}`
         : "Switched detection quality to find a face.";
     }
   } else {
-    box = centerCropBox(imgW, imgH);
+    box = centerCropBox(imgW, imgH, spec.wIn / spec.hIn);
+    if (altSpec) altAuto = centerCropBox(imgW, imgH, altSpec.wIn / altSpec.hIn);
     warning = bothCrashed
       ? "Face detection isn't working in this browser — using a plain center crop. This can happen with " +
         "strict privacy/fingerprinting protection (e.g. Brave Shields, or similar settings in other " +
@@ -183,29 +208,26 @@ async function enterCropStep() {
         "or use a different browser. You can still drag the box below to crop manually."
       : "No face detected — using a plain center crop. Drag the box below to adjust manually.";
   }
-  setState({ cropBox: box, cropWarning: warning });
+  setState({ cropBox: box, cropWarning: warning, autoBoxes: { primary: box, alt: altAuto } });
   if (warning) {
     $("crop-warning").textContent = warning;
     $("crop-warning").hidden = false;
   }
 
+  const aspect = box.w / box.h;
+  const maxH = Math.min(imgH, imgW / aspect);
   const slider = $("crop-size-slider");
-  const minSide = Math.round(Math.min(imgW, imgH) * 0.2);
-  const maxSide = Math.min(imgW, imgH);
-  slider.min = minSide;
-  slider.max = maxSide;
-  slider.value = box.side;
+  slider.min = Math.round(maxH * 0.2);
+  slider.max = Math.round(maxH);
+  slider.value = box.h;
   slider.oninput = () => {
-    const side = Number(slider.value);
+    const h = Number(slider.value);
+    const w = h * aspect;
     const b = state.cropBox;
-    const cx = b.x + b.side / 2;
-    const cy = b.y + b.side / 2;
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
     setState({
-      cropBox: {
-        side,
-        x: clamp(cx - side / 2, 0, imgW - side),
-        y: clamp(cy - side / 2, 0, imgH - side),
-      },
+      cropBox: { w, h, x: clamp(cx - w / 2, 0, imgW - w), y: clamp(cy - h / 2, 0, imgH - h) },
     });
     drawCropCanvas();
   };
@@ -215,6 +237,13 @@ async function enterCropStep() {
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(v, hi));
+}
+
+/** In "both" mode: the Schengen box, following the user's adjustments to the US box. */
+function altBox() {
+  const auto = state.autoBoxes;
+  if (state.format !== "both" || !auto?.alt || !state.cropBox) return null;
+  return deriveBox(state.cropBox, auto.primary, auto.alt, state.sourceImage.naturalWidth ?? state.sourceImage.width, state.sourceImage.naturalHeight ?? state.sourceImage.height);
 }
 
 function drawCropCanvas() {
@@ -237,9 +266,19 @@ function drawCropCanvas() {
     cropCtx.strokeRect(
       b.x * cropPreviewScale,
       b.y * cropPreviewScale,
-      b.side * cropPreviewScale,
-      b.side * cropPreviewScale
+      b.w * cropPreviewScale,
+      b.h * cropPreviewScale
     );
+    const alt = altBox();
+    if (alt) {
+      cropCtx.strokeStyle = "#2fa86b";
+      cropCtx.strokeRect(
+        alt.x * cropPreviewScale,
+        alt.y * cropPreviewScale,
+        alt.w * cropPreviewScale,
+        alt.h * cropPreviewScale
+      );
+    }
     cropCtx.setLineDash([]);
   }
 }
@@ -260,8 +299,9 @@ cropCanvas.addEventListener("pointerdown", (e) => {
   const p = cropPointerPos(e);
   const bx = b.x * cropPreviewScale;
   const by = b.y * cropPreviewScale;
-  const bs = b.side * cropPreviewScale;
-  if (p.x >= bx && p.x <= bx + bs && p.y >= by && p.y <= by + bs) {
+  const bw = b.w * cropPreviewScale;
+  const bh = b.h * cropPreviewScale;
+  if (p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh) {
     dragOffset = { dx: p.x - bx, dy: p.y - by };
     cropCanvas.setPointerCapture(e.pointerId);
   }
@@ -274,8 +314,8 @@ cropCanvas.addEventListener("pointermove", (e) => {
   const imgH = img.naturalHeight ?? img.height;
   const p = cropPointerPos(e);
   const b = state.cropBox;
-  const newX = clamp((p.x - dragOffset.dx) / cropPreviewScale, 0, imgW - b.side);
-  const newY = clamp((p.y - dragOffset.dy) / cropPreviewScale, 0, imgH - b.side);
+  const newX = clamp((p.x - dragOffset.dx) / cropPreviewScale, 0, imgW - b.w);
+  const newY = clamp((p.y - dragOffset.dy) / cropPreviewScale, 0, imgH - b.h);
   setState({ cropBox: { ...b, x: newX, y: newY } });
   drawCropCanvas();
 });
@@ -286,7 +326,9 @@ cropCanvas.addEventListener("pointercancel", () => (dragOffset = null));
 $("btn-crop-back").addEventListener("click", () => goTo("source"));
 $("btn-crop-next").addEventListener("click", async () => {
   const cropped = drawCrop(state.sourceImage, state.cropBox, 800);
-  setState({ croppedCanvas: cropped, finalPhotoCanvas: cropped });
+  const alt = altBox();
+  const croppedAlt = alt ? drawCrop(state.sourceImage, alt, 800) : null;
+  setState({ croppedCanvas: cropped, finalPhotoCanvas: cropped, croppedAlt, finalAlt: croppedAlt });
   // Recompute face against the final square crop for the compliance panel,
   // mirroring the Python CLI (which re-runs detect_face on the already-
   // cropped image inside check_compliance / build_sheet).
@@ -295,6 +337,11 @@ $("btn-crop-next").addEventListener("click", async () => {
     setState({ finalFace: face });
   } catch {
     setState({ finalFace: null });
+  }
+  try {
+    setState({ finalAltFace: croppedAlt ? await detectFace(croppedAlt, state.modelQuality) : null });
+  } catch {
+    setState({ finalAltFace: null });
   }
   goTo("background");
 });
@@ -364,8 +411,18 @@ async function doRenderBackgroundPreview() {
       }
     }
 
+    let resultAlt = null;
+    if (result && state.croppedAlt) {
+      try {
+        resultAlt = await runBackgroundRemoval(state.modelQuality, state.croppedAlt, loadingText);
+      } catch (err) {
+        console.error("Background removal (second photo) crashed:", err);
+      }
+      if (!resultAlt) result = null;
+    }
+
     if (result) {
-      setState({ finalPhotoCanvas: result });
+      setState({ finalPhotoCanvas: result, finalAlt: resultAlt });
       canvas.getContext("2d").drawImage(result, 0, 0);
     } else {
       showError(
@@ -375,7 +432,7 @@ async function doRenderBackgroundPreview() {
           "browsers) interfering with WebAssembly image processing; try turning that off for this site, " +
           "or use a different browser."
       );
-      setState({ finalPhotoCanvas: src, bgRemovalEnabled: false });
+      setState({ finalPhotoCanvas: src, finalAlt: state.croppedAlt, bgRemovalEnabled: false });
       $("bg-toggle").checked = false;
       canvas.getContext("2d").drawImage(src, 0, 0);
     }
@@ -383,7 +440,7 @@ async function doRenderBackgroundPreview() {
     $("btn-bg-next").disabled = false;
     $("bg-toggle").disabled = false;
   } else {
-    setState({ finalPhotoCanvas: src });
+    setState({ finalPhotoCanvas: src, finalAlt: state.croppedAlt });
     canvas.getContext("2d").drawImage(src, 0, 0);
   }
 }
@@ -402,7 +459,10 @@ function enterSheetStep() {
   $("opt-dpi").value = state.sheet.dpi;
   $("opt-sheet-w").value = state.sheet.sheetWIn;
   $("opt-sheet-h").value = state.sheet.sheetHIn;
-  $("opt-photo-size").value = state.sheet.photoIn;
+  $("opt-photo-w").value = Number(state.sheet.photoWIn.toFixed(3));
+  $("opt-photo-h").value = Number(state.sheet.photoHIn.toFixed(3));
+  const both = state.format === "both";
+  for (const id of ["opt-photo-w-label", "opt-photo-h-label"]) $(id).hidden = both;
   $("opt-margin").value = state.sheet.marginIn;
   $("opt-gap").value = state.sheet.gapIn;
   $("opt-guides").checked = state.sheet.guides;
@@ -418,7 +478,8 @@ $("btn-sheet-next").addEventListener("click", () => {
       dpi,
       sheetWIn: Number($("opt-sheet-w").value) || 4,
       sheetHIn: Number($("opt-sheet-h").value) || 6,
-      photoIn: Number($("opt-photo-size").value) || 2,
+      photoWIn: Number($("opt-photo-w").value) || 2,
+      photoHIn: Number($("opt-photo-h").value) || 2,
       marginIn: Number($("opt-margin").value) || 0,
       gapIn: Number($("opt-gap").value) || 0,
       guides: $("opt-guides").checked,
@@ -430,7 +491,20 @@ $("btn-sheet-next").addEventListener("click", () => {
 // ---- Step: export -----------------------------------------------------
 
 function enterExportStep() {
-  const { canvas, cols, rows, error, sheetWPx, sheetHPx } = buildSheet(state.finalPhotoCanvas, state.sheet);
+  let canvas, countText, error, sheetWPx, sheetHPx;
+  if (state.format === "both") {
+    const r = buildCombinedSheet(
+      { canvas: state.finalPhotoCanvas, wIn: SPECS.us.wIn, hIn: SPECS.us.hIn },
+      { canvas: state.finalAlt, wIn: SPECS.schengen.wIn, hIn: SPECS.schengen.hIn },
+      state.sheet
+    );
+    ({ canvas, error, sheetWPx, sheetHPx } = r);
+    countText = error ? "" : `${r.summary} = ${r.count} photos (2x2" + 35x45mm)`;
+  } else {
+    const r = buildSheet(state.finalPhotoCanvas, state.sheet);
+    ({ canvas, error, sheetWPx, sheetHPx } = r);
+    countText = `${r.cols}x${r.rows} = ${r.cols * r.rows} photos`;
+  }
   if (error) {
     showError("sheet-error", error);
     goTo("sheet");
@@ -444,10 +518,19 @@ function enterExportStep() {
   outEl.getContext("2d").drawImage(canvas, 0, 0);
 
   $("sheet-meta").textContent =
-    `${cols}x${rows} = ${cols * rows} photos · ${state.sheet.sheetWIn}x${state.sheet.sheetHIn}" ` +
+    `${countText} · ${state.sheet.sheetWIn}x${state.sheet.sheetHIn}" ` +
     `at ${state.sheet.dpi} DPI (${sheetWPx}x${sheetHPx}px)`;
 
-  const lines = checkCompliance(state.finalFace, state.finalPhotoCanvas, state.sheet.dpi, state.sheet.photoIn);
+  let lines = checkCompliance(state.finalFace, state.finalPhotoCanvas, state.sheet.dpi, primarySpec());
+  if (state.format === "both") {
+    lines = [
+      ...lines.map((l) => ({ ...l, text: `[2x2"] ${l.text}` })),
+      ...checkCompliance(state.finalAltFace, state.finalAlt, state.sheet.dpi, SPECS.schengen).map((l) => ({
+        ...l,
+        text: `[35x45mm] ${l.text}`,
+      })),
+    ];
+  }
   const list = $("compliance-list");
   list.innerHTML = "";
   for (const line of lines) {
@@ -470,6 +553,10 @@ $("btn-start-over").addEventListener("click", () => {
     cropWarning: null,
     croppedCanvas: null,
     finalFace: null,
+    finalAltFace: null,
+    croppedAlt: null,
+    finalAlt: null,
+    autoBoxes: null,
     bgRemovalEnabled: false,
     finalPhotoCanvas: null,
     sheetCanvas: null,

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Free passport photo maker: upload or take a photo, auto-crop it to official 2x2&quot; head-size/eye-line proportions, remove the background, and download a print-ready 4x6&quot; sheet of 6 photos — all in your browser, no upload, no account."
+      content="Free passport photo maker: upload or take a photo, auto-crop it to official 2x2&quot; head-size/eye-line proportions, remove the background, and download a print-ready 4x6&quot; sheet of photos (US 2x2&quot;, Schengen 35x45mm, or both) — all in your browser, no upload, no account."
     />
     <title>Passport Photo Sheet</title>
     <link rel="stylesheet" href="/styles/main.css" />
@@ -25,6 +25,14 @@
     <main id="app">
       <!-- Step 0: settings, shown once, persists -->
       <section class="settings-bar" id="settings-bar">
+        <div class="settings-group">
+          <span class="settings-label">Photo size</span>
+          <div class="segmented" id="format-toggle" role="radiogroup" aria-label="Photo size">
+            <button type="button" class="segmented-btn active" data-format="us">US 2x2" (6 per 4x6)</button>
+            <button type="button" class="segmented-btn" data-format="schengen">Schengen 35x45mm (8 per 4x6)</button>
+            <button type="button" class="segmented-btn" data-format="both">Both (2 + 4 per 4x6)</button>
+          </div>
+        </div>
         <div class="settings-group">
           <span class="settings-label">Detection quality</span>
           <div class="segmented" id="quality-toggle" role="radiogroup" aria-label="Model quality">
@@ -120,7 +128,8 @@
           <label>DPI <input type="number" id="opt-dpi" min="72" max="600" step="1" /></label>
           <label>Sheet width (in) <input type="number" id="opt-sheet-w" min="1" max="24" step="0.1" /></label>
           <label>Sheet height (in) <input type="number" id="opt-sheet-h" min="1" max="24" step="0.1" /></label>
-          <label>Photo size (in) <input type="number" id="opt-photo-size" min="0.5" max="8" step="0.1" /></label>
+          <label id="opt-photo-w-label">Photo width (in) <input type="number" id="opt-photo-w" min="0.5" max="8" step="0.01" /></label>
+          <label id="opt-photo-h-label">Photo height (in) <input type="number" id="opt-photo-h" min="0.5" max="8" step="0.01" /></label>
           <label>Margin (in) <input type="number" id="opt-margin" min="0" max="4" step="0.05" /></label>
           <label>Gap (in) <input type="number" id="opt-gap" min="0" max="4" step="0.05" /></label>
         </div>
