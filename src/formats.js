@@ -23,7 +23,7 @@ export const SPECS = {
     headIn: 34 * MM, // ICAO/Schengen: 32-36mm chin-to-crown
     headMin: 32 * MM,
     headMax: 36 * MM,
-    eyeLineIn: 26 * MM,
+    eyeLineIn: 22.5 * MM, // puts the hairline ~4mm from the top, head vertically centered
     specText: "32-36mm",
   },
 };
