@@ -20,10 +20,10 @@ export const SPECS = {
     label: "35x45mm",
     wIn: 35 * MM,
     hIn: 45 * MM,
-    headIn: 34 * MM, // ICAO/Schengen: 32-36mm chin-to-crown
+    headIn: 33 * MM, // ICAO/Schengen: 32-36mm chin-to-crown; aim low-mid so beards/hair fit
     headMin: 32 * MM,
     headMax: 36 * MM,
-    eyeLineIn: 22.5 * MM, // puts the hairline ~4mm from the top, head vertically centered
+    eyeLineIn: 24 * MM, // ~3mm above the hairline, leaving ~9mm below the detected chin
     specText: "32-36mm",
   },
 };
