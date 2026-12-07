@@ -85,7 +85,15 @@ $("btn-take-photo").addEventListener("click", async () => {
     await startCamera($("camera-video"));
     hideError("camera-error");
   } catch (err) {
-    showError("camera-error", "Couldn't access the camera. Check permissions, or use Upload Photo instead.");
+    const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
+    showError(
+      "camera-error",
+      denied
+        ? "Camera access was blocked. On iPhone: Settings > Apps > Safari > Camera (set to Ask or Allow), or tap the aA icon in the address bar > Website Settings > Camera > Allow, then reload. You can also use the camera-app button below."
+        : err?.name === "NotFoundError"
+          ? "No camera found. Use the camera-app button below or Upload Photo."
+          : "Couldn't start the camera (it may be in use by another app, or this in-app browser may not allow it). Use the camera-app button below, or open this page in Safari/Chrome."
+    );
   }
 });
 
@@ -99,6 +107,21 @@ wireUpload(
   },
   (msg) => showError("source-error", msg)
 );
+
+// Fallback that never needs getUserMedia permission: hands off to the OS camera app.
+$("btn-camera-app").addEventListener("click", () => $("camera-app-input").click());
+$("camera-app-input").addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    setState({ sourceImage: img });
+    goTo("crop");
+  };
+  img.onerror = () => showError("camera-error", "Couldn't load that photo — try Upload Photo instead.");
+  img.src = url;
+});
 
 function showError(id, msg) {
   const el = $(id);
