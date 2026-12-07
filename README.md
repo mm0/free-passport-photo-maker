@@ -1,7 +1,9 @@
 # Passport Photo Sheet (web)
 
-Turn a photo into a 4x6" printable sheet of 2x2" passport photos — entirely
-in your browser. No backend: face detection, background removal, and sheet
+**Live: <https://passport.reliable.consulting/>**
+
+Turn a photo into a 4x6" printable sheet of passport photos — US 2x2",
+Schengen 35x45mm, or both on one sheet — entirely in your browser. No backend: face detection, background removal, and sheet
 layout all run client-side via [MediaPipe Tasks Vision](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector),
 and nothing is ever uploaded anywhere.
 
